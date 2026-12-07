@@ -42,6 +42,22 @@ python bench.py qwen3-8b http://localhost:11434/v1 --model qwen3:8b --think --sk
 python score.py results.jsonl check.jsonl vote.jsonl
 ```
 
+## Alltag: everyday tasks (German)
+
+Exam questions say little about whether a model helps in an office or at home. `alltag.py` asks 30 everyday tasks
+in German, from easy to complex: mails with formal address and word limits, invoice data to JSON, offers with
+discount and VAT, timesheets, meeting minutes to tasks, scheduling, redacting personal data, service contracts,
+staff rota, utility bills, travel within a budget, power tariffs, moving plans.
+
+Every task has fixed checks (numbers, dates, required facts, `Sie` instead of `du`, word limits, valid JSON), so no
+second AI grades the first. A model answer for each task passes all its checks (`tests/test_alltag.py`). Not measured:
+how elegant a text reads.
+
+```bash
+python alltag.py qwen3-8b http://localhost:11434/v1 --model qwen3:8b >> alltag.jsonl
+python alltag.py --auswerten alltag.jsonl
+```
+
 ## Safety
 
 LiveCodeBench runs code the model wrote. On macOS it runs in `sandbox-exec` without network and without write access
