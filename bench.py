@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import http.client
 import io
 import json
 import pickle
@@ -32,6 +33,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 import zlib
 from pathlib import Path
@@ -43,6 +45,20 @@ CHECK_ROUNDS = 3
 VOTES = 5
 
 
+def _post(req, tries=60, wait=20):
+    """The server may restart in the middle of a run of hours (an update, another job loading a model): wait and
+    try again instead of counting every remaining task as wrong in seconds (07.12.2026, 57 tasks lost that way)."""
+    for i in range(tries):
+        try:
+            with urllib.request.urlopen(req, timeout=3600) as r:
+                return json.loads(r.read())
+        except (urllib.error.URLError, ConnectionError, http.client.RemoteDisconnected) as e:
+            if isinstance(e, urllib.error.HTTPError) or i == tries - 1:
+                raise
+            print(f"server not reachable ({e}), retry in {wait} s", file=sys.stderr, flush=True)
+            time.sleep(wait)
+
+
 def ask(a, prompt, temperature):
     messages = prompt if isinstance(prompt, list) else [{"role": "user", "content": prompt}]
     body = {"model": a.model, "messages": messages, "max_tokens": a.max_tokens, "temperature": temperature,
@@ -52,8 +68,7 @@ def ask(a, prompt, temperature):
         headers["Authorization"] = f"Bearer {a.api_key}"
     req = urllib.request.Request(f"{a.base.rstrip('/')}/chat/completions", json.dumps(body).encode(), headers)
     t0 = time.perf_counter()
-    with urllib.request.urlopen(req, timeout=3600) as r:
-        d = json.loads(r.read())
+    d = _post(req)
     text = d["choices"][0]["message"].get("content") or ""
     return text, d.get("usage", {}).get("completion_tokens"), round(time.perf_counter() - t0, 1)
 

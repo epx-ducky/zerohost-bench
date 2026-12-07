@@ -53,3 +53,19 @@ def test_score_counts_per_run_and_benchmark():
     runs = score.score(lines + ["not json"])
     assert runs[("m", "none")]["aime2025"] == [2, 3]
     assert runs[("m", "vote")]["aime2025"] == [1, 1]
+
+
+def test_post_retries_then_gives_up(monkeypatch):
+    import urllib.error
+    import urllib.request
+    calls = []
+
+    def down(*a, **k):
+        calls.append(1)
+        raise urllib.error.URLError("Connection refused")
+
+    monkeypatch.setattr(urllib.request, "urlopen", down)
+    monkeypatch.setattr(bench.time, "sleep", lambda s: None)
+    with pytest.raises(urllib.error.URLError):
+        bench._post(urllib.request.Request("http://127.0.0.1:9/x"), tries=3, wait=0)
+    assert len(calls) == 3
