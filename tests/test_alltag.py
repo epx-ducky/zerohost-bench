@@ -9,6 +9,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import alltag  # noqa: E402
 
 IDS = [t["id"] for t in alltag.TASKS]
+BOTH = alltag.aufgaben("de") + alltag.aufgaben("en")
+BOTH_IDS = [f"{t['sprache']}-{t['id']}" for t in BOTH]
 
 
 def test_thirty_unique_tasks_spread_over_levels():
@@ -16,13 +18,13 @@ def test_thirty_unique_tasks_spread_over_levels():
     assert Counter(t["stufe"] for t in alltag.TASKS) == {"leicht": 10, "mittel": 11, "komplex": 9}
 
 
-@pytest.mark.parametrize("task", alltag.TASKS, ids=IDS)
+@pytest.mark.parametrize("task", BOTH, ids=BOTH_IDS)
 def test_model_answer_passes_every_check(task):
     punkte, fehlt = alltag.bewerten(task, task["muster"])
     assert punkte == 1.0, fehlt
 
 
-@pytest.mark.parametrize("task", alltag.TASKS, ids=IDS)
+@pytest.mark.parametrize("task", BOTH, ids=BOTH_IDS)
 def test_empty_answer_fails(task):
     assert alltag.bewerten(task, "")[0] < 1.0
 
@@ -58,7 +60,7 @@ def test_report(tmp_path, capsys):
                            [("a", "leicht", 1), ("b", "komplex", 0.5)]))
     alltag.auswerten([f])
     out = capsys.readouterr().out
-    assert "1/1" in out and "0/1" in out and "75%" in out
+    assert "1/1" in out and "0/1" in out and "75%" in out and "m [de]" in out
 
 
 def test_list_items_may_carry_extra_words():
@@ -66,3 +68,22 @@ def test_list_items_may_carry_extra_words():
     good = '{"mahnen": ["R-105 Praxis Dr. Lang", "R-101 Müller GmbH", "R-103 Kanzlei Weber"], "summe": "4.130,00 €"}'
     assert alltag.bewerten(t, good)[0] == 1.0
     assert alltag.bewerten(t, good.replace('"R-103 Kanzlei Weber"', '"R-102 Bäckerei Ott"'))[0] < 1.0
+
+
+def test_english_has_every_task_and_the_same_shape():
+    from alltag_en import EN
+    assert set(EN) == set(IDS)
+    for t in alltag.aufgaben("en"):
+        assert t["prompt"] != next(x for x in alltag.TASKS if x["id"] == t["id"])["prompt"]
+        assert t["stufe"] and t["bereich"]
+
+
+def test_english_numbers():
+    assert alltag.zahl("2,627.52", en=True) == 2627.52
+    assert alltag.zahl("1,405", en=True) == 1405
+    assert alltag.zahl("1,405") == 1.405          # German: comma is the decimal sign
+    en = {t["id"]: t for t in alltag.aufgaben("en")}
+    assert alltag.bewerten(en["rabatt-brutto"], "Result: €2,627.52")[0] == 1.0
+    assert alltag.bewerten(en["haushaltsbudget"], "Result: 1,105")[0] == 0
+    de = {t["id"]: t for t in alltag.aufgaben("de")}
+    assert alltag.bewerten(de["haushaltsbudget"], "**Ergebnis:** € 917")[0] == 1.0

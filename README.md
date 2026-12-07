@@ -42,20 +42,21 @@ python bench.py qwen3-8b http://localhost:11434/v1 --model qwen3:8b --think --sk
 python score.py results.jsonl check.jsonl vote.jsonl
 ```
 
-## Alltag: everyday tasks (German)
+## Alltag: everyday tasks (English and German)
 
 Exam questions say little about whether a model helps in an office or at home. `alltag.py` asks 30 everyday tasks
-in German, from easy to complex: mails with formal address and word limits, invoice data to JSON, offers with
+in English or German (same situations and numbers in both), from easy to complex: mails with formal address and word limits, invoice data to JSON, offers with
 discount and VAT, timesheets, meeting minutes to tasks, scheduling, redacting personal data, service contracts,
 staff rota, utility bills, travel within a budget, power tariffs, moving plans.
 
-Every task has fixed checks (numbers, dates, required facts, `Sie` instead of `du`, word limits, valid JSON), so no
+Every task has fixed checks (numbers, dates, required facts, formal address, word limits, valid JSON), so no
 second AI grades the first. A model answer for each task passes all its checks (`tests/test_alltag.py`). Not measured:
 how elegant a text reads.
 
 ```bash
-python alltag.py qwen3-8b http://localhost:11434/v1 --model qwen3:8b >> alltag.jsonl
-python alltag.py --auswerten alltag.jsonl
+python alltag.py qwen3-8b http://localhost:11434/v1 --model qwen3:8b --lang en >> alltag.jsonl
+python alltag.py qwen3-8b http://localhost:11434/v1 --model qwen3:8b --lang de >> alltag.jsonl
+python alltag.py --auswerten alltag.jsonl      # levels easy/medium/complex (leicht/mittel/komplex), office/home
 ```
 
 ## Safety

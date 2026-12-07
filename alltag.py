@@ -1,4 +1,4 @@
-"""Alltag: 30 everyday tasks from offices and private life, in German, from easy to complex.
+"""Alltag: 30 everyday tasks from offices and private life, in German or English (--sprache en), easy to complex.
 
 Mails, invoices, offers, calculations, schedules, contracts, tenancy, travel, tariffs. Each task has fixed checks that
 need no second AI to grade: correct numbers and dates, required facts, formal address (Sie), word limits, valid JSON,
@@ -6,7 +6,7 @@ personal data removed. A task counts as passed when every check passes; the scor
 Not measured: how elegant a text reads. Every task carries a model answer ("muster") that passes all its checks
 (tests/test_alltag.py), so a wrong check shows up as a failing test, not as a wrong score.
 
-Usage:  python alltag.py <label> <base url> --model <name> [--think] >> alltag.jsonl
+Usage:  python alltag.py <label> <base url> --model <name> [--think] [--sprache de|en] >> alltag.jsonl
         python alltag.py --auswerten alltag.jsonl [more.jsonl …]
 """
 
@@ -325,14 +325,23 @@ TASKS = [
 ]
 
 
+def aufgaben(sprache="de"):
+    """The 30 tasks in one language; English prompts, checks and model answers come from alltag_en.py."""
+    if sprache == "de":
+        return [{**t, "sprache": "de"} for t in TASKS]
+    from alltag_en import EN
+
+    return [{**t, **EN[t["id"]], "sprache": "en"} for t in TASKS]
+
+
 # ── grading ───────────────────────────────────────────────────────────────────
 
 def antworttext(text):
     return re.sub(r"<think>.*?</think>", "", text or "", flags=re.S).strip()
 
 
-def zahl(s):
-    """'2.627,52 €' / '2627.52' / '-3,0' / 1405 → float; None if no number."""
+def zahl(s, en=False):
+    """'2.627,52 €' / '2,627.52' / '2627.52' / '-3,0' / 1405 → float; None if no number. en: '1,405' = 1405."""
     if isinstance(s, (int, float)) and not isinstance(s, bool):
         return float(s)
     m = re.search(r"-?\d[\d.,\s]*", str(s).replace("−", "-"))
@@ -342,7 +351,7 @@ def zahl(s):
     if "," in t and "." in t:
         t = t.replace(".", "").replace(",", ".") if t.rfind(",") > t.rfind(".") else t.replace(",", "")
     elif "," in t:
-        t = t.replace(",", ".")
+        t = t.replace(",", "") if en and re.fullmatch(r"-?\d{1,3}(,\d{3})+", t) else t.replace(",", ".")
     elif t.count(".") > 1 or re.fullmatch(r"-?\d{1,3}\.\d{3}", t):
         t = t.replace(".", "")                            # 1.405 = thousands
     try:
@@ -377,29 +386,30 @@ def _get(obj, path):
     return obj
 
 
-def _gleich(got, want, tol=None):
+def _gleich(got, want, tol=None, en=False):
     if got is None:
         return False
     if isinstance(want, list):   # same length, every expected item inside one given item ("R-101 Müller GmbH")
         return (isinstance(got, list) and len(got) == len(want)
                 and all(sum(_norm(w) in _norm(g) for g in got) == 1 for w in want))
     if isinstance(want, (int, float)):
-        g = zahl(got)
+        g = zahl(got, en)
         return g is not None and abs(g - want) <= (tol or 0) + 1e-9
     return _norm(want) in _norm(got)
 
 
 def dienstplan(text):
     plan = erstes_json(text)
-    tage = ["Mo", "Di", "Mi", "Do", "Fr", "Sa"]
+    tage = [("Mo", "Mon"), ("Di", "Tue"), ("Mi", "Wed"), ("Do", "Thu"), ("Fr", "Fri"), ("Sa", "Sat")]
     if not isinstance(plan, dict):
         return False
     zahl_schichten = defaultdict(int)
-    for tag in tage:
-        t = _get(plan, tag)
+    for tag, day in tage:
+        t = _get(plan, tag) or _get(plan, day)
         if not isinstance(t, dict):
             return False
-        frueh, spaet = _norm(_get(t, "frueh") or _get(t, "früh") or ""), _norm(_get(t, "spaet") or _get(t, "spät") or "")
+        frueh = _norm(_get(t, "frueh") or _get(t, "früh") or _get(t, "early") or "")
+        spaet = _norm(_get(t, "spaet") or _get(t, "spät") or _get(t, "late") or "")
         if not frueh or not spaet or frueh == spaet or "ben" == spaet:
             return False
         for name in (frueh, spaet):
@@ -415,7 +425,7 @@ def dienstplan(text):
 PRUEFER = {"dienstplan": dienstplan}
 
 
-def pruefen(check, text):
+def pruefen(check, text, en=False):
     art, *arg = check
     low = text.casefold()
     if art == "enthaelt":
@@ -431,10 +441,10 @@ def pruefen(check, text):
     if art == "stichpunkte":
         return len(re.findall(r"^\s*([-*•]|\d+[.)])\s+\S", text, re.M)) == arg[0]
     if art == "zahl":
-        m = re.findall(rf"{arg[0]}\s*:\s*\**\s*(-?[\d.,\s]+)", text, re.I)
-        return bool(m) and _gleich(m[-1], arg[1], arg[2])
+        m = re.findall(rf"{arg[0]}\s*:[\s*€$]*(-?[\d.,\s]+)", text, re.I)   # "Result: €2,627.52"
+        return bool(m) and _gleich(m[-1], arg[1], arg[2], en)
     if art == "json":
-        return _gleich(_get(erstes_json(text), arg[0]), arg[1], arg[2] if len(arg) > 2 else None)
+        return _gleich(_get(erstes_json(text), arg[0]), arg[1], arg[2] if len(arg) > 2 else None, en)
     if art == "json_len":
         v = _get(erstes_json(text), arg[0]) if arg[0] else erstes_json(text)
         return isinstance(v, list) and len(v) == arg[1]
@@ -443,7 +453,7 @@ def pruefen(check, text):
         if not isinstance(v, list):
             return False
         got = {_norm(_get(r, arg[1])): _get(r, arg[2]) for r in v if isinstance(r, dict)}
-        return all(_gleich(got.get(_norm(k)), w) for k, w in arg[3].items())
+        return all(_gleich(got.get(_norm(k)), w, None, en) for k, w in arg[3].items())
     if art == "pruefe":
         return PRUEFER[arg[0]](text)
     raise ValueError(f"unknown check {art}")
@@ -451,7 +461,7 @@ def pruefen(check, text):
 
 def bewerten(task, text):
     text = antworttext(text)
-    ergebnisse = [pruefen(c, text) for c in task["checks"]]
+    ergebnisse = [pruefen(c, text, task.get("sprache") == "en") for c in task["checks"]]
     return sum(ergebnisse) / len(ergebnisse), [f"{c[0]}:{c[1] if len(c) > 1 else ''}"[:60]
                                                 for c, ok in zip(task["checks"], ergebnisse) if not ok]
 
@@ -467,17 +477,17 @@ def auswerten(paths):
             except json.JSONDecodeError:
                 continue
             if "punkte" in r:
-                runs[r["label"]].append(r)
+                runs[f"{r['label']} [{r.get('sprache', 'de')}]"].append(r)
     gruppen = [("leicht", "stufe"), ("mittel", "stufe"), ("komplex", "stufe"), ("betrieb", "bereich"),
                ("privat", "bereich")]
-    print(f"{'Lauf':28}" + "".join(f"{g:>12}" for g, _ in gruppen) + f"{'gesamt':>12}{'Prüfpunkte':>12}")
+    print(f"{'Lauf':32}" + "".join(f"{g:>12}" for g, _ in gruppen) + f"{'gesamt':>12}{'Prüfpunkte':>12}")
     for label, rows in sorted(runs.items()):
         cols = []
         for g, feld in gruppen:
             sub = [r for r in rows if r[feld] == g]
             cols.append(f"{sum(r['bestanden'] for r in sub)}/{len(sub)}" if sub else "–")
         anteil = sum(r["punkte"] for r in rows) / len(rows)
-        print(f"{label:28}" + "".join(f"{c:>12}" for c in cols)
+        print(f"{label:32}" + "".join(f"{c:>12}" for c in cols)
               + f"{sum(r['bestanden'] for r in rows)}/{len(rows)}".rjust(12) + f"{anteil:>11.0%}")
 
 
@@ -492,6 +502,7 @@ def main():
     ap.add_argument("--temperature", type=float, default=0.0)
     ap.add_argument("--max-tokens", type=int, default=8192)
     ap.add_argument("--only", nargs="*", help="task ids")
+    ap.add_argument("--sprache", "--lang", choices=["de", "en"], default="de", help="task language")
     ap.add_argument("--skip", default="", help="earlier output file: tasks in it are not asked again (resume)")
     a = ap.parse_args()
     if a.auswerten:
@@ -502,16 +513,17 @@ def main():
 
     done = set()
     if a.skip and Path(a.skip).exists():
-        done = {(r.get("label"), r.get("task")) for r in map(json.loads, open(a.skip)) if "punkte" in r}
-    for t in TASKS:
-        if (a.only and t["id"] not in a.only) or (a.label, t["id"]) in done:
+        done = {(r.get("label"), r.get("task"), r.get("sprache", "de"))
+                for r in map(json.loads, open(a.skip)) if "punkte" in r}
+    for t in aufgaben(a.sprache):
+        if (a.only and t["id"] not in a.only) or (a.label, t["id"], a.sprache) in done:
             continue
         try:
             text, tokens, secs = ask(a, t["prompt"], a.temperature)
             punkte, fehlt = bewerten(t, text)
         except Exception as e:  # one failing request must not end the run
             text, tokens, secs, punkte, fehlt = f"ERROR: {e}", None, None, 0.0, ["request"]
-        print(json.dumps({"label": a.label, "task": t["id"], "bereich": t["bereich"], "stufe": t["stufe"],
+        print(json.dumps({"label": a.label, "task": t["id"], "sprache": a.sprache, "bereich": t["bereich"], "stufe": t["stufe"],
                           "punkte": round(punkte, 3), "bestanden": punkte == 1.0, "fehlgeschlagen": fehlt,
                           "tokens": tokens, "seconds": secs, "think": a.think,
                           "tail": antworttext(text)[-400:]}, ensure_ascii=False), flush=True)
